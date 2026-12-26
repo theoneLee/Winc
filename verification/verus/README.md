@@ -37,3 +37,19 @@ the query and both sides' endpoints by half of usize::MAX to rule out overflow.
 The temporary source expands Range methods to arithmetic, uses an indexed loop
 and returns the current result at the original break. These checks cover the
 mapping primitives. Selecting and applying a whole change involves further logic.
+
+## LSP checks
+
+`lsp.py` extracts the predicates from `winc-app` each time. The template models
+only fields that affect these decisions. It checks protocol version mismatch,
+unsent local edits, out-of-order diagnostics, unversioned rename after a document
+change and the per-document commit check (unchanged revision, writable, outside
+a preview). The lookup of the revision at rename time is an arbitrary Option.
+The projection expands is_some_and and map_or into matches, exposes document
+properties as inputs, and maps the early None to false. These are local decisions
+for one open document. Session dispatch, snapshot construction, cross-window
+checks and edit application are out of scope.
+
+As a negative control the runner removes the dirty-document guard when no server
+record exists. The run only succeeds if Verus rejects this mutation at the
+expected postcondition.

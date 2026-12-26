@@ -1,0 +1,67 @@
+use vstd::prelude::*;
+
+verus! {
+struct Sent { synced: bool, version: i32, revision: u64 }
+struct Document { dirty: bool, revision: u64, readonly: bool, provisional: bool }
+struct Item { version: Option<i32> }
+struct Job { revision: u64 }
+enum AfterEdit { Rename(Option<u64>), Other }
+
+impl Document {
+    fn is_dirty(&self) -> (r: bool)
+        ensures r == self.dirty
+    { self.dirty }
+}
+
+}
+
+impl Sent {
+    #[verus_spec(r => ensures
+        r == (self.synced && version.is_some() && version.unwrap() != self.version))]
+    // @VERSION@
+
+    #[verus_spec(r => ensures
+        !r == (self.revision == doc.revision && (self.synced || !doc.dirty)))]
+    // @UNSENT@
+}
+
+#[verus_spec(r => ensures
+    r == (last.is_some() && version.is_some() && version.unwrap() < last.unwrap()))]
+// @REGRESSED@
+
+verus! {
+spec fn current(sent: Option<&Sent>, doc: &Document, v: Option<i32>) -> bool {
+    match sent {
+        None => !doc.dirty && v.is_none(),
+        Some(s) => {
+            &&& s.revision == doc.revision
+            &&& (!s.synced ==> !doc.dirty)
+            &&& (s.synced && v.is_some() ==> v.unwrap() == s.version)
+        }
+    }
+}
+
+// Only the two rejection checks before preparing one open document's changes.
+fn prepare(sent: Option<&Sent>, doc: &Document, item: Item, after: AfterEdit) -> (ok: bool)
+    ensures
+        ok ==> current(sent, doc, item.version),
+        ok && item.version.is_none() ==> match after {
+            AfterEdit::Rename(Some(r)) => r == doc.revision,
+            AfterEdit::Rename(None) => !doc.dirty,
+            _ => true,
+        },
+        current(sent, doc, item.version)
+            && (item.version.is_some() || after is Other) ==> ok,
+        current(sent, doc, item.version)
+            && after == AfterEdit::Rename(Some(doc.revision)) ==> ok,
+{
+    // @PREPARE@
+    true
+}
+
+fn commit(doc: &Document, job: Job) -> (ok: bool)
+    ensures ok == (doc.revision == job.revision && !(doc.readonly || doc.provisional))
+{
+    // @COMMIT@
+}
+}

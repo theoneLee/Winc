@@ -55,6 +55,18 @@ def verify(source, flags=()):
         raise RuntimeError("No successful proof results; check annotations and Verus version")
 
 
+def expect_rejection(path, diagnostic):
+    """A compile error or solver timeout is not evidence of a caught regression."""
+    result = subprocess.run(
+        ["verus", "--no-cheating", "--crate-type=lib", "--edition=2024", path],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    if (not result.returncode or "postcondition not satisfied" not in result.stdout
+            or diagnostic not in result.stdout or "1 errors" not in result.stdout):
+        raise SystemExit(f"Expected a rejected contract for {path.name}\n{result.stdout}")
+    print(f"Negative control: {path.name} rejected as expected", flush=True)
+
+
 def main():
     os.environ["RUSTUP_TOOLCHAIN"] = RUST
     version = subprocess.check_output(["verus", "--version"], text=True)
@@ -64,6 +76,7 @@ def main():
           "Verus", VERUS, flush=True)
     import history
     import staging
+    import lsp
     search, deps = dependencies()
     with tempfile.TemporaryDirectory(prefix="winc-proofs-") as tmp:
         src = Path(tmp) / "src"
@@ -74,6 +87,13 @@ def main():
         for dep in ("ropey", "winc_emoji", "unicode_segmentation", "unicode_width"):
             flags.extend(["--extern", f"{dep}={deps[dep]}"])
         verify(src / "lib.rs", flags)
+        gates = Path(tmp) / "lsp.rs"
+        lsp.project(gates)
+        verify(gates)
+        mutant = Path(tmp) / "untracked_dirty.rs"
+        mutant.write_text(replace_once(gates.read_text(), "item.version.is_some() || doc.is_dirty()",
+                                       "item.version.is_some()"))
+        expect_rejection(mutant, "ok ==> current(sent, doc, item.version)")
 
 
 if __name__ == "__main__":
