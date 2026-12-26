@@ -1,0 +1,14 @@
+// Two distinct restored drafts share version 0 across clear(). Different
+// revisions and successful writes to the same path are the environment inputs.
+fn two_drafts(&mut self) -> (dirty: bool)
+    ensures !dirty,
+{
+    self.clear();
+    self.mark_unsaved();
+    let ticket = self.seal();
+    self.clear();
+    self.mark_unsaved();
+    assert(self.saved() == None);
+    self.complete(2, 1, ticket);
+    self.is_dirty()
+}

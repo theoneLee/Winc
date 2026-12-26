@@ -1,0 +1,98 @@
+
+verus! {
+impl History {
+    spec fn floor(&self) -> u64 {
+        if self.preview() { self.provisional.unwrap().version } else { 0 }
+    }
+
+    spec fn enabled(&self) -> bool {
+        self.undo@.len() > 0 && self.undo@.last().version > self.floor()
+    }
+
+    fn undo_step(&mut self) -> (done: bool)
+        requires old(self).enabled() ==> old(self).undo@.last().bytes <= old(self).undo_bytes,
+        ensures
+            done == old(self).enabled(),
+            !done ==> final(self).stacks() == old(self).stacks(),
+            !done ==> final(self).undo_bytes == old(self).undo_bytes,
+            !done ==> final(self).locked_unit() == old(self).locked_unit(),
+            done ==> final(self).undo@ == old(self).undo@.drop_last(),
+            done ==> final(self).redo@ == old(self).redo@.push(old(self).undo@.last()),
+            done ==> final(self).undo_bytes == old(self).undo_bytes - old(self).undo@.last().bytes,
+            done ==> final(self).locked_unit(),
+            final(self).base_version == old(self).base_version,
+            final(self).next_version == old(self).next_version,
+            final(self).saved() == old(self).saved(),
+            final(self).provisional == old(self).provisional,
+    { @UNDO@
+    }
+
+    fn redo_step(&mut self) -> (done: bool)
+        requires old(self).redo@.len() > 0 ==>
+            old(self).undo_bytes + old(self).redo@.last().bytes <= usize::MAX,
+        ensures
+            done == (old(self).redo@.len() > 0),
+            !done ==> final(self).stacks() == old(self).stacks(),
+            !done ==> final(self).undo_bytes == old(self).undo_bytes,
+            !done ==> final(self).locked_unit() == old(self).locked_unit(),
+            done ==> final(self).redo@ == old(self).redo@.drop_last(),
+            done ==> final(self).undo@ == old(self).undo@.push(old(self).redo@.last()),
+            done ==> final(self).undo_bytes == old(self).undo_bytes + old(self).redo@.last().bytes,
+            done ==> final(self).locked_unit(),
+            final(self).base_version == old(self).base_version,
+            final(self).next_version == old(self).next_version,
+            final(self).saved() == old(self).saved(),
+            final(self).provisional == old(self).provisional,
+    { @REDO@
+    }
+
+    fn round_trip(&mut self)
+        requires old(self).enabled(), old(self).undo@.last().bytes <= old(self).undo_bytes,
+        ensures
+            final(self).stacks() == old(self).stacks(),
+            final(self).undo_bytes == old(self).undo_bytes,
+            final(self).current() == old(self).current(),
+            final(self).saved() == old(self).saved(),
+            final(self).provisional == old(self).provisional,
+            final(self).locked_unit(),
+    {
+        let ghost u = self.undo@;
+        let ghost r = self.redo@;
+        let back = self.undo_step();
+        assert(back);
+        let forward = self.redo_step();
+        assert(forward);
+        assert(self.undo@ =~= u);
+        assert(self.redo@ =~= r);
+    }
+
+    // Only the prefix shared by append, merge and amend, up to the first branch.
+    fn allocate_version(&mut self, mut transaction: Transaction) -> (out: Transaction)
+        requires old(self).next_version < u64::MAX,
+        ensures
+            final(self).redo@.len() == 0,
+            final(self).undo@ == old(self).undo@,
+            out.version == old(self).next_version + 1,
+            out.version == final(self).next_version,
+            final(self).saved() == old(self).saved(),
+            final(self).provisional == old(self).provisional,
+    {
+        @RECORD@
+        transaction
+    }
+
+    // finish_save after a successful write to a matching path.
+    fn complete(&mut self, revision: u64, sent: u64, version: u64)
+        ensures
+            final(self).stacks() == old(self).stacks(),
+            final(self).current() == old(self).current(),
+            final(self).saved() == Some(if revision == sent { old(self).current() } else { version }),
+            (final(self).saved() != Some(final(self).current())) ==
+                (revision != sent && version != old(self).current()),
+    {
+        @SAVE@
+    }
+
+    @WITNESS@
+}
+}

@@ -44,6 +44,7 @@ def check(tree, package, selector, passed, failures, target="--lib"):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--editor", action="store_true", help="also check editor state transitions")
     parser.add_argument("--app", action="store_true", help="also compile winc-app and use real Git indexes")
     parser.add_argument("--matrix", action="store_true", help="enumerate disjoint Git replacements")
     parser.add_argument("--fixed", action="store_true", help="apply candidate patches to the copy and require passing tests")
@@ -63,6 +64,10 @@ def main():
             with (tree / path).open("a") as out:
                 out.write("\n" + (HERE / "tests" / test).read_text())
         check(tree, "winc-core", "verus_preview", 3 if args.fixed else 1, [] if args.fixed else PREVIEW)
+        if args.editor:
+            with (tree / "crates/winc-editor/src/document/tests.rs").open("a") as out:
+                out.write("\n" + (HERE / "tests/drafts.rs").read_text())
+            check(tree, "winc-editor", "verus_draft", 1, ["dirty mismatch: reused draft version"])
         if args.matrix:
             matrix = tree / "crates/winc-core/tests/verus_matrix.rs"
             matrix.parent.mkdir(exist_ok=True)

@@ -79,6 +79,7 @@ def main():
     print("Winc", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
           "Verus", VERUS, flush=True)
     import history
+    import transitions
     import staging
     import lsp
     search, deps = dependencies()
@@ -86,11 +87,14 @@ def main():
         src = Path(tmp) / "src"
         shutil.copytree(ROOT / "crates/winc-core/src", src)
         history.instrument(src)
+        transitions.instrument(src, args.findings)
         staging.instrument(src)
         flags = [*search, "--crate-name", "winc_core"]
         for dep in ("ropey", "winc_emoji", "unicode_segmentation", "unicode_width"):
             flags.extend(["--extern", f"{dep}={deps[dep]}"])
         verify(src / "lib.rs", flags)
+        transitions.check_batch(src)
+        verify(HERE / "batch.rs")
         gates = Path(tmp) / "lsp.rs"
         lsp.project(gates)
         verify(gates)
