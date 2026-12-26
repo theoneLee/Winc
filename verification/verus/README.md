@@ -78,6 +78,13 @@ and treats unrelated errors or changed results as failures of the experiment.
 `python3 verification/verus/regressions.py --fixed` applies the patches under
 `candidates/` to the copy and requires all three history checks to pass.
 Add `--app` as well to require all four index checks to pass after patching.
+Add `--matrix` to either mode to check disjoint replacements with distinct
+line contents. Each case checks both staging and unstaging. The input set
+varies the file length (one to six lines), contiguous nonempty selection, new
+line count (one to three), subset of unrelated staged lines and the indentation
+heuristic. It excludes repeated lines, pure insertions, deletions and changes
+inside the selection.
+
 The 64 MiB test uses reserved string capacity because Winc charges capacity
 against the undo budget. No large file, LSP process or GUI is needed.
 
@@ -106,6 +113,6 @@ git fetch upstream dev
 git switch verify/verus-core
 git merge upstream/dev
 python3 verification/verus/runner.py
-python3 verification/verus/regressions.py --app
-python3 verification/verus/regressions.py --app --fixed
+python3 verification/verus/regressions.py --app --matrix
+python3 verification/verus/regressions.py --app --matrix --fixed
 ```

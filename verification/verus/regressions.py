@@ -26,8 +26,8 @@ def copy_checkout(tree):
         shutil.copy(ROOT / path, tree / path, follow_symlinks=False)
 
 
-def check(tree, package, selector, passed, failures):
-    args = ["cargo", "test", "--locked", "-p", package, "--lib", selector, "--", "--nocapture"]
+def check(tree, package, selector, passed, failures, target="--lib"):
+    args = ["cargo", "test", "--locked", "-p", package, target, selector, "--", "--nocapture"]
     print(" ".join(args), flush=True)
     result = subprocess.run(args, cwd=tree, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log = result.stdout
@@ -36,7 +36,7 @@ def check(tree, package, selector, passed, failures):
             or any(log.count(reason) != 1 for reason in failures)):
         raise SystemExit(f"{log}\nUnexpected result. Check build errors or changed behavior.")
     for line in log.splitlines():
-        if "mismatch" in line or line.startswith(("  left:", " right:", "test result:")):
+        if "mismatch" in line or line.startswith(("  left:", " right:", "matrix ", "test result:")):
             print(line)
     if failures:
         print(f"Reproduced {len(failures)} expected failures in {package}", flush=True)
@@ -45,6 +45,7 @@ def check(tree, package, selector, passed, failures):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", action="store_true", help="also compile winc-app and use real Git indexes")
+    parser.add_argument("--matrix", action="store_true", help="enumerate disjoint Git replacements")
     parser.add_argument("--fixed", action="store_true", help="apply candidate patches to the copy and require passing tests")
     args = parser.parse_args()
     os.environ.pop("RUSTUP_TOOLCHAIN", None)  # use the checkout's rust-toolchain.toml
@@ -62,6 +63,12 @@ def main():
             with (tree / path).open("a") as out:
                 out.write("\n" + (HERE / "tests" / test).read_text())
         check(tree, "winc-core", "verus_preview", 3 if args.fixed else 1, [] if args.fixed else PREVIEW)
+        if args.matrix:
+            matrix = tree / "crates/winc-core/tests/verus_matrix.rs"
+            matrix.parent.mkdir(exist_ok=True)
+            shutil.copy(HERE / "tests/replacements.rs", matrix)
+            check(tree, "winc-core", "verus_matrix", int(args.fixed),
+                  [] if args.fixed else ["isolation mismatch"], target="--test")
         if args.app:
             os.environ.update(WINC_PROBE_DIR=tmp, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
             check(tree, "winc-app", "verus_index", 4 if args.fixed else 0, [] if args.fixed else INDEX)
