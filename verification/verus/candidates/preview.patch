@@ -1,0 +1,66 @@
+diff --git a/crates/winc-core/src/editing/edit/history.rs b/crates/winc-core/src/editing/edit/history.rs
+index 97f708f..95b6276 100644
+--- a/crates/winc-core/src/editing/edit/history.rs
++++ b/crates/winc-core/src/editing/edit/history.rs
+@@ -6,7 +6,7 @@ use super::*;
+ /// 撤销与重做栈。
+ ///
+ /// 每个事务有唯一的版本号，用来判断当前内容是否已保存。撤销栈占用的内存上限为 64 MB
+-/// （`MAX_UNDO_BYTES`），超过时丢弃最早的事务；最近一次事务总会保留。
++/// （`MAX_UNDO_BYTES`），超过时丢弃最早的事务；最近一次事务总会保留。临时编辑期间延后裁剪。
+ #[derive(Debug)]
+ pub struct History {
+     /// 撤销栈，栈顶是最近一次事务。
+@@ -259,6 +259,10 @@ impl History {
+
+     /// 撤销栈超过 `limit` 字节时，从最早的事务开始丢弃，直到不超过 `limit`；最近一次事务总会保留。
+     pub(super) fn trim(&mut self, limit: usize) {
++        // 取消临时编辑要撤回期间的全部事务，并恢复之前的撤销栈，不能在这时裁剪。
++        if self.in_provisional() {
++            return;
++        }
+         let mut dropped = 0;
+         while self.undo_bytes > limit && dropped + 1 < self.undo.len() {
+             self.undo_bytes -= self.undo[dropped].bytes;
+@@ -394,6 +398,7 @@ impl History {
+     pub fn keep_provisional(&mut self) {
+         if self.provisional.take().is_some() {
+             self.redo.clear();
++            self.trim(MAX_UNDO_BYTES);
+         }
+     }
+
+diff --git a/crates/winc-core/src/editing/edit/tests.rs b/crates/winc-core/src/editing/edit/tests.rs
+index c52d87c..85115af 100644
+--- a/crates/winc-core/src/editing/edit/tests.rs
++++ b/crates/winc-core/src/editing/edit/tests.rs
+@@ -413,6 +413,29 @@ fn provisional_edits_leave_no_undo_or_redo_entries() {
+     assert!(history.undo(&mut rope).is_none());
+ }
+
++#[test]
++fn provisional_edits_can_still_be_reverted_after_exceeding_the_undo_budget() {
++    let mut history = History::default();
++    let mut rope = Rope::new();
++    replaced(&mut history, &mut rope, 0, 0, "seed", EditKind::Other);
++    history.mark_saved();
++    let version = history.version();
++    history.begin_provisional();
++    replaced(&mut history, &mut rope, 0, 4, "alpha", EditKind::Other);
++    replaced(&mut history, &mut rope, 0, 5, "beta", EditKind::Other);
++    history.trim(0);
++
++    let mut snapshot = rope.clone();
++    history.revert_provisional_in(&mut snapshot);
++    assert_eq!(snapshot.to_string(), "seed");
++    assert_eq!(history.end_provisional(&mut rope), Some(0));
++    assert_eq!(rope.to_string(), "seed");
++    assert_eq!(history.version(), version);
++    assert!(!history.is_dirty());
++    history.undo(&mut rope).unwrap();
++    assert_eq!(rope.to_string(), "");
++}
++
+ #[test]
+ fn provisional_edits_do_not_amend_earlier_units_and_end_after_clear() {
+     let mut rope = Rope::new();

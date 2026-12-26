@@ -53,3 +53,17 @@ checks and edit application are out of scope.
 As a negative control the runner removes the dirty-document guard when no server
 record exists. The run only succeeds if Verus rejects this mutation at the
 expected postcondition.
+
+## Reproducing the failures
+
+Run `python3 verification/verus/regressions.py` to exercise history under the
+real undo budget. Add `--app` for Git integration (requires Git, the usual
+winc-app build prerequisites and more build time). This uses the checkout's Rust
+toolchain. It copies tracked files and appends test modules to the copy. The
+default mode requires the known assertions to fail, reports the observed values
+and treats unrelated errors or changed results as failures of the experiment.
+
+`python3 verification/verus/regressions.py --fixed` applies the patches under
+`candidates/` to the copy and requires all three history checks to pass.
+The 64 MiB test uses reserved string capacity because Winc charges capacity
+against the undo budget. No large file, LSP process or GUI is needed.
