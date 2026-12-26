@@ -1,5 +1,7 @@
 # Winc verification experiments
 
+[Findings, reproductions and proposed fixes](FINDINGS.md)
+
 Run `python3 verification/verus/runner.py` from a checkout with Python 3.10+,
 Rust 1.100.1 installed by rustup, and the [Verus 0.2026.12.20.7c69201
 release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
@@ -32,7 +34,8 @@ not depend on Verus.
 The command runs Verus with `--no-cheating`. The external type declaration for
 Instant treats timestamps as opaque. No clock operations or Winc functions are
 assumed. In the temporary copy, History option combinators are expanded as
-matches and taking the redo vector is expanded as a swap with an empty vector. Read the named contracts for coverage. Derived methods can
+matches and taking the redo vector is expanded as a swap with an empty vector.
+Read the named contracts for coverage. Derived methods can
 increase Verus's count. Untagged code, scheduling, file durability, and the
 correctness of external libraries are outside these guarantees.
 
