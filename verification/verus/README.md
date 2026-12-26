@@ -26,3 +26,14 @@ assumed. History::version uses a checked rewrite from Option::map_or to match in
 the temporary copy. Read the named contracts for coverage. Derived methods can
 increase Verus's count. Untagged code, scheduling, file durability, and the
 correctness of external libraries are outside these guarantees.
+
+## Git hunk mapping
+
+The staging adapter verifies `touches` for ordered ranges, including empty insertion
+points, and `carried` in either direction. A queried line inside a changed range
+has no correspondence. Otherwise the mapped line keeps its offset in the gap
+between changes. This requires ordered hunks with equal unchanged gaps and bounds
+the query and both sides' endpoints by half of usize::MAX to rule out overflow.
+The temporary source expands Range methods to arithmetic, uses an indexed loop
+and returns the current result at the original break. These checks cover the
+mapping primitives. Selecting and applying a whole change involves further logic.

@@ -49,7 +49,8 @@ def verify(source, flags=()):
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
     )
     print(result.stdout, end="", flush=True)
-    result.check_returncode()
+    if result.returncode:
+        raise SystemExit(f"Verification failed for {source.name}")
     if not re.search(r"\b[1-9]\d* verified, 0 errors\b", result.stdout):
         raise RuntimeError("No successful proof results; check annotations and Verus version")
 
@@ -62,11 +63,13 @@ def main():
     print("Winc", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
           "Verus", VERUS, flush=True)
     import history
+    import staging
     search, deps = dependencies()
     with tempfile.TemporaryDirectory(prefix="winc-proofs-") as tmp:
         src = Path(tmp) / "src"
         shutil.copytree(ROOT / "crates/winc-core/src", src)
         history.instrument(src)
+        staging.instrument(src)
         flags = [*search, "--crate-name", "winc_core"]
         for dep in ("ropey", "winc_emoji", "unicode_segmentation", "unicode_width"):
             flags.extend(["--extern", f"{dep}={deps[dep]}"])
