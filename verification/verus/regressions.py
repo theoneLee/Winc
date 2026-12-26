@@ -65,9 +65,20 @@ def main():
                 out.write("\n" + (HERE / "tests" / test).read_text())
         check(tree, "winc-core", "verus_preview", 3 if args.fixed else 1, [] if args.fixed else PREVIEW)
         if args.editor:
-            with (tree / "crates/winc-editor/src/document/tests.rs").open("a") as out:
-                out.write("\n" + (HERE / "tests/drafts.rs").read_text())
-            check(tree, "winc-editor", "verus_draft", 1, ["dirty mismatch: reused draft version"])
+            modules = {
+                "document/tests.rs": ["drafts", "lines", "backup", "paste"],
+                "document/lsp/tests.rs": ["shadow"],
+            }
+            for module, tests in modules.items():
+                with (tree / "crates/winc-editor/src" / module).open("a") as out:
+                    for test in tests:
+                        out.write("\n" + (HERE / "tests" / f"{test}.rs").read_text())
+            failures = [
+                "dirty mismatch: reused draft version", "backup mismatch: clean empty untitled",
+                "group mismatch: moved selection reaches D",
+                "selection mismatch: changed terminator width", "paste mismatch: lone CR in multi-cursor input",
+            ]
+            check(tree, "winc-editor", "verus_", 8 if args.fixed else 3, [] if args.fixed else failures)
         if args.matrix:
             matrix = tree / "crates/winc-core/tests/verus_matrix.rs"
             matrix.parent.mkdir(exist_ok=True)

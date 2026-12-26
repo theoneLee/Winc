@@ -1,4 +1,6 @@
 """Project the stack effects of undo/redo and the save-version commit point."""
+import subprocess
+
 from runner import HERE, ROOT, replace_once
 
 
@@ -42,6 +44,16 @@ def step(text, operation):
     return replace_once(body, "Some(result)", "true")
 
 
+def draft_candidate(directory):
+    file = "crates/winc-core/src/editing/edit/history.rs"
+    dest = directory / file
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes((ROOT / file).read_bytes())
+    subprocess.run(["git", "apply", HERE / "candidates/draft-version.patch"], cwd=directory, check=True)
+    body = between(dest.read_text(), "pub fn clear(&mut self) {", "\n    }")
+    return replace_once((HERE / "save_witness.rs.in").read_text(), "@FRESH@", body)
+
+
 def instrument(src, findings):
     path = src / "editing/edit/history.rs"
     text = path.read_text()
@@ -58,7 +70,7 @@ def instrument(src, findings):
     spec = (HERE / "transitions.rs.in").read_text()
     for name, body in [("UNDO", step(text, "undo")), ("REDO", step(text, "redo")),
                        ("RECORD", record), ("SAVE", decision),
-                       ("WITNESS", (HERE / "save_witness.rs.in").read_text() if findings else "")]:
+                       ("WITNESS", draft_candidate(src.parent / "fresh") if findings else "")]:
         spec = replace_once(spec, "@" + name + "@", body)
     path.write_text(text + spec)
 

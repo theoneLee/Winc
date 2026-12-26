@@ -12,3 +12,28 @@ fn two_drafts(&mut self) -> (dirty: bool)
     self.complete(2, 1, ticket);
     self.is_dirty()
 }
+
+fn fresh_clear(&mut self)
+    requires old(self).next_version < u64::MAX,
+    ensures
+        final(self).next_version == old(self).next_version + 1,
+        final(self).current() == final(self).next_version,
+        final(self).saved() == Some(final(self).current()),
+        final(self).undo@.len() == 0 && final(self).redo@.len() == 0,
+        !final(self).preview(),
+{ @FRESH@
+}
+
+// The saving ticket identifies the state at the first clear. A later
+// completion overwrites the saved marker regardless of its previous value.
+fn fresh_baselines(&mut self, sent: u64, now: u64) -> (dirty: bool)
+    requires old(self).next_version + 2 <= u64::MAX, sent != now,
+    ensures dirty,
+{
+    self.fresh_clear();
+    let ticket = self.version();
+    self.fresh_clear();
+    self.mark_unsaved();
+    self.complete(now, sent, ticket);
+    self.is_dirty()
+}

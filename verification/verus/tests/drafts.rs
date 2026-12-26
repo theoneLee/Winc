@@ -1,4 +1,3 @@
-
 // Added only to a temporary copy of document/tests.rs.
 #[test]
 fn verus_draft_saved_before_restore_must_not_clean_new_text() {
@@ -7,10 +6,12 @@ fn verus_draft_saved_before_restore_must_not_clean_new_text() {
     fs::write(&path, "baseline").unwrap();
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     let copy = dir.join("snapshot");
-    doc.restore_draft("first", Selection::point(0), false).unwrap();
+    doc.restore_draft("first", Selection::point(0), false)
+        .unwrap();
     let pending = doc.begin_handed_save(&copy).unwrap();
 
-    doc.restore_draft("second", Selection::point(0), false).unwrap();
+    doc.restore_draft("second", Selection::point(0), false)
+        .unwrap();
     assert!(doc.is_dirty());
     fs::copy(&copy, pending.target()).unwrap();
     doc.finish_save(pending.finish(Ok(()))).unwrap();

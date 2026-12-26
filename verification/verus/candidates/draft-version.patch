@@ -1,0 +1,14 @@
+--- a/crates/winc-core/src/editing/edit/history.rs
++++ b/crates/winc-core/src/editing/edit/history.rs
+@@ -166,7 +166,9 @@
+         self.undo.clear();
+         self.redo.clear();
+         self.undo_bytes = 0;
+-        self.base_version = 0;
+-        self.saved_version = Some(0);
++        // 整体换入的内容不能复用仍在后台保存的旧版本号。
++        self.next_version += 1;
++        self.base_version = self.next_version;
++        self.saved_version = Some(self.base_version);
+         self.sealed = true;
+     }

@@ -1,0 +1,21 @@
+--- a/crates/winc-editor/src/editing/cursors.rs
++++ b/crates/winc-editor/src/editing/cursors.rs
+@@ -991,14 +991,13 @@
+             Command::InsertLinesAbove(text) => (text, true),
+             _ => return None,
+         };
++        // 分配行之前先统一换行，分配后再按文档的换行风格插入。
++        let text = crate::normalize_newlines(text, "\n");
+         let pieces: Vec<String> = if whole_lines {
+             text.split_inclusive('\n').map(str::to_owned).collect()
+         } else {
+-            let text = text.strip_suffix('\n').unwrap_or(text);
+-            let text = text.strip_suffix('\r').unwrap_or(text);
+-            text.split('\n')
+-                .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned())
+-                .collect()
++            let text = text.strip_suffix('\n').unwrap_or(&text);
++            text.split('\n').map(str::to_owned).collect()
+         };
+         (pieces.len() == count && count > 1).then_some(pieces)
+     }

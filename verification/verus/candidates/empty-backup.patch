@@ -1,0 +1,18 @@
+--- a/crates/winc-editor/src/document/provisional.rs
++++ b/crates/winc-editor/src/document/provisional.rs
+@@ -83,7 +83,15 @@
+
+     /// 临时编辑开始前是否有未保存的修改；不在临时编辑中时同 [`Document::is_dirty`]。
+     pub fn was_dirty(&self) -> bool {
++        if !self.in_provisional() {
++            return self.is_dirty();
++        }
+         self.history.was_dirty()
++            && !(self.path.is_none()
++                && self.empty_origin
++                && self
++                    .rope_before_provisional()
++                    .is_some_and(|r| r.len_chars() == 0))
+     }
+
+     /// 结束临时编辑：撤回期间的全部修改，文本回到开始时的内容，撤销与重做记录同样恢复。

@@ -1,0 +1,57 @@
+use vstd::prelude::*;
+verus! {
+// Model a selection ending at the start of the next line. origin is the
+// start of the block, target its new location. Body and separator widths
+// are in scalar values. Clamping the result can hide an overrun at EOF.
+spec fn translated(origin: int, target: int, body: int, old: int, eof: int) -> int {
+    let end = origin + body + old;
+    let shift = target - origin;
+    if end + shift > eof { eof } else { end + shift }
+}
+
+proof fn moved_line(origin: int, target: int, body: int, old: int, new: int, eof: int)
+    requires
+        origin >= 0, target >= 0, body >= 0,
+        1 <= old <= 2, 1 <= new <= 2,
+        target + body + new < eof,
+    ensures
+        translated(origin, target, body, old, eof) - (target + body + new) == old - new,
+        (translated(origin, target, body, old, eof) == target + body + new) == (old == new),
+        old == 1 && new == 2 ==> translated(origin, target, body, old, eof) == target + body + 1,
+        old == 2 && new == 1 ==> translated(origin, target, body, old, eof) == target + body + 2,
+{}
+
+// Use the next line's start. When moving up, the new next line is the
+// old neighbor. A copy above the original ends at the inserted text's end.
+proof fn new_boundary(start: int, neighbor: int, body: int, sep: int, following: int)
+    requires start >= 0, body >= 0, neighbor >= 0, 1 <= sep <= 2, 0 <= following <= 2,
+    ensures
+        // Up: old line_end(last) minus neighbor length.
+        (start + neighbor + sep + body) - neighbor == start + body + sep,
+        // Down: original next-next line start, or EOF if following == 0.
+        (start + body + sep + neighbor + following) == (start + neighbor + sep) + body + following,
+        // Copy up: include the inserted separator instead of the old one.
+        start + (body + sep) == start + body + sep,
+{}
+
+// Internal breaks between nonempty pieces. A final delimiter, if present,
+// is LF here, as in the whole-line test. CRLF has one LF. A lone CR has none.
+proof fn distribute(lf: int, crlf: int, cr: int, count: int)
+    requires lf >= 0, crlf >= 0, cr >= 0, count == lf + crlf + cr + 1, count > 1,
+    ensures
+        (lf + crlf + 1 == count) == (cr == 0),
+        cr > 0 ==> lf + crlf + 1 < count,
+{}
+
+// Outside preview History::was_dirty == History::is_dirty. Eligible
+// summarizes the editable, title and in-memory rope checks.
+fn empty_backup(history_dirty: bool, untitled: bool, empty_origin: bool, n: usize, eligible: bool)
+    -> (r: (bool, bool))
+    ensures
+        r.1 && !r.0 <==> history_dirty && eligible && untitled && empty_origin && n == 0,
+{
+    let dirty = @DIRTY@;
+    let wanted = @WANTED@;
+    (dirty, wanted)
+}
+}

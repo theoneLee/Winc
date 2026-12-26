@@ -1,0 +1,111 @@
+
+verus! {
+spec fn lo(s: Selection) -> usize { if s.head < s.anchor { s.head } else { s.anchor } }
+spec fn hi(s: Selection) -> usize { if s.head < s.anchor { s.anchor } else { s.head } }
+spec fn covers(s: Selection, x: int) -> bool { lo(s) <= x < hi(s) }
+
+// The caller supplies the sorted pair at the fold boundary. A None result
+// means append the next selection unchanged.
+fn pair(mut last: Selection, mut last_primary: bool, next: Selection, is_primary: bool)
+    -> (r: Option<(Selection, bool)>)
+    requires lo(last) <= lo(next), !(last_primary && is_primary),
+    ensures
+        r.is_some() == (lo(next) < hi(last) ||
+            (lo(next) == hi(last) && (lo(last) == hi(last) || lo(next) == hi(next)))),
+        r.is_none() ==> hi(last) <= lo(next),
+        r.is_some() ==> r.unwrap().1 == (last_primary || is_primary),
+        r.is_some() ==> lo(r.unwrap().0) == lo(last),
+        r.is_some() ==> hi(r.unwrap().0) == if hi(next) > hi(last) { hi(next) } else { hi(last) },
+        r.is_some() ==> (forall|x:int| #[trigger] covers(r.unwrap().0, x) ==
+            (covers(last, x) || covers(next, x))),
+        r.is_some() && lo(r.unwrap().0) != hi(r.unwrap().0) ==>
+            (r.unwrap().0.head < r.unwrap().0.anchor) ==
+                (if is_primary { next.head < next.anchor } else { last.head < last.anchor }),
+{ @PAIR@
+}
+
+const MAX_CURSORS: usize = @LIMIT@;
+fn cap(n: usize, mut primary: usize) -> (out: (usize, usize, usize))
+    requires primary < n, n > MAX_CURSORS,
+    ensures
+        out.0 + out.1 <= n,
+        out.1 == MAX_CURSORS,
+        out.2 < out.1,
+        out.0 + out.2 == primary,
+{
+    @CAP@
+    (start, count, primary)
+}
+
+spec fn legal(n: usize, p: usize, k: usize, m: usize) -> bool {
+    p + k <= n && n - k + m <= usize::MAX
+}
+spec fn image(x: usize, sticky: bool, p: usize, k: usize, m: usize) -> int {
+    if x < p || (x == p && sticky) { x as int }
+    else if x < p + k { p as int }
+    else { x - k + m }
+}
+fn map(n: usize, start: usize, removed: usize, inserted: usize, mut pos: usize, stays_at_start: bool)
+    -> (r: usize)
+    requires legal(n, start, removed, inserted), pos <= n,
+    ensures
+        r == image(pos, stays_at_start, start, removed, inserted),
+        r <= n - removed + inserted,
+{
+    @SCALAR@
+    pos
+}
+
+// Apply to both endpoints including reversed selections and point cursors.
+fn shift(n: usize, start: usize, removed: usize, inserted: usize, selection: Selection)
+    -> (r: Selection)
+    requires legal(n, start, removed, inserted), hi(selection) <= n,
+    ensures
+        hi(r) <= n - removed + inserted,
+        selection.anchor <= selection.head ==> r.anchor <= r.head,
+        selection.anchor >= selection.head ==> r.anchor >= r.head,
+        lo(r) == image(lo(selection), lo(selection) < hi(selection), start, removed, inserted),
+        hi(r) == image(hi(selection), false, start, removed, inserted),
+{
+    @BIAS@
+    @ENDS@
+}
+
+// Inductive step behind Positions::shift_around. The previous document
+// length is n, relative to the initial document of length original.
+fn far_suffix(original: usize, n: usize, start: usize, k: usize, inserted: usize,
+              mut reach: isize, mut delta: isize) -> (r: (isize, isize))
+    requires
+        original <= isize::MAX, n <= isize::MAX, start + k <= n,
+        n - k + inserted <= isize::MAX,
+        delta == n - original, reach <= original,
+    ensures
+        r.0 >= reach, r.0 <= original,
+        r.1 == n - k + inserted - original,
+        forall|x: usize, bias: bool| r.0 < x <= original ==>
+            (0 <= x + delta <= n && x + delta > start + k &&
+             #[trigger] image((x + delta) as usize, bias, start, k, inserted) == x + r.1),
+{
+    let removed = k as isize;
+    @SUFFIX@
+    (reach, delta)
+}
+
+fn drop_target(n: usize, from: usize, to: usize, at: usize, copy: bool)
+    -> (r: Option<usize>)
+    requires from <= to <= n, copy ==> n + (to - from) <= usize::MAX,
+    ensures
+        r.is_some() == (from < to && at <= n &&
+            if copy { at <= from || at >= to } else { at < from || at > to }),
+        r.is_some() && copy ==> r.unwrap() == at,
+        r.is_some() && !copy ==> r.unwrap() + (to - from) <= n,
+        r.is_some() && !copy && at < from ==> r.unwrap() == at,
+        r.is_some() && !copy && at > to ==> r.unwrap() + (to - from) == at,
+{
+    @BOUNDS@
+    if copy { return Some(at); }
+    let len = to - from;
+    @TARGET@
+    Some(start)
+}
+}

@@ -1,0 +1,109 @@
+--- a/crates/winc-core/src/editing/edit.rs
++++ b/crates/winc-core/src/editing/edit.rs
+@@ -1229,7 +1229,7 @@
+     let (first, last) = selected_lines(text, selection);
+
+     // `neighbor` 是被对调的相邻行（上一行或下一行），`start..end` 是两段合起来的位置范围。
+-    let (start, end, inserted, shift) = if down {
++    let (start, end, inserted, shift, next_start) = if down {
+         if last + 1 >= text.line_count() {
+             return None;
+         }
+@@ -1242,6 +1242,11 @@
+             text.line_end(last + 1),
+             format!("{neighbor}{separator}{block}"),
+             shift as isize,
++            if last + 2 < text.line_count() {
++                text.line_start(last + 2)
++            } else {
++                text.end_pos()
++            },
+         )
+     } else {
+         if first == 0 {
+@@ -1250,18 +1255,25 @@
+         let neighbor = text.substring(text.line_start(first - 1), text.line_end(first - 1));
+         let separator = text.substring(text.line_end(first - 1), text.line_start(first));
+         let block = text.substring(text.line_start(first), text.line_end(last));
+-        let shift = neighbor.chars().count() + separator.chars().count();
++        let neighbor_len = neighbor.chars().count();
++        let shift = neighbor_len + separator.chars().count();
+         (
+             text.line_start(first - 1),
+             text.line_end(last),
+             format!("{block}{separator}{neighbor}"),
+             -(shift as isize),
++            text.line_end(last) - neighbor_len,
+         )
+     };
+
+-    // 选区停在下一行行首（向下移动、下一行是最后一行）时，平移后会越过文本末尾一个换行符的
+-    // 长度。文本总长度不变，限制在末尾之内。
+-    let moved = |pos: usize| pos.saturating_add_signed(shift).min(text.end_pos());
++    // 选区延伸到下一行行首时跟随新的行尾，前后两个换行符可能长度不同。
++    let moved = |pos: usize| {
++        if last + 1 < text.line_count() && pos == text.line_start(last + 1) {
++            next_start
++        } else {
++            pos.saturating_add_signed(shift).min(text.end_pos())
++        }
++    };
+     Some(Transaction::new(
+         vec![Change {
+             start,
+@@ -1292,9 +1304,18 @@
+         let after = Selection::new(selection.anchor + offset, selection.head + offset);
+         (text.line_end(last), inserted, after)
+     } else {
+-        // 插在块之前：插入「块 + 换行」，原行下移；选区位置不变，因此落在上方的副本上。
++        // 新换行符的长度可能与原来的不同，整行选区的终点要落在副本之后。
+         let inserted = format!("{block}{}", options.line_ending);
+-        (text.line_start(first), inserted, selection)
++        let start = text.line_start(first);
++        let moved = |pos: usize| {
++            if last + 1 < text.line_count() && pos == text.line_start(last + 1) {
++                start + inserted.chars().count()
++            } else {
++                pos
++            }
++        };
++        let after = Selection::new(moved(selection.anchor), moved(selection.head));
++        (start, inserted, after)
+     };
+
+     Transaction::new(
+--- a/crates/winc-editor/src/editing/cursors.rs
++++ b/crates/winc-editor/src/editing/cursors.rs
+@@ -798,7 +798,14 @@
+             self.selection = if members.len() == 1 || joined {
+                 selections[members.start]
+             } else {
+-                self.line_span(selections[members.clone()].iter().copied())
++                let mut span = self.line_span(selections[members.clone()].iter().copied());
++                if matches!(
++                    command,
++                    Command::MoveLines { .. } | Command::CopyLines { .. }
++                ) {
++                    span.head = span.head.max(selections[members.end - 1].to());
++                }
++                span
+             };
+             let piece;
+             let command = match &pieces {
+--- a/crates/winc-editor/src/editing/cursors/positions.rs
++++ b/crates/winc-editor/src/editing/cursors/positions.rs
+@@ -35,7 +35,13 @@
+         Command::MoveLines { .. } | Command::CopyLines { .. } => {
+             // 整块的终点可能被限制在文本末尾之内，起点不会。
+             let delta = transaction.after.anchor as isize - transaction.before.anchor as isize;
+-            let moved = |pos: usize| pos.saturating_add_signed(delta);
++            let moved = |pos: usize| {
++                if pos == transaction.before.head {
++                    transaction.after.head
++                } else {
++                    pos.saturating_add_signed(delta)
++                }
++            };
+             Selection::new(moved(selection.anchor), moved(selection.head))
+         }
+         Command::DeleteLine => transaction.after,
