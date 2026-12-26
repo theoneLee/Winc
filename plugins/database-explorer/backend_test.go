@@ -50,7 +50,7 @@ func TestBoundedCells(t *testing.T) {
 		v     any
 		want  string
 		short bool
-	}{{nil, "NULL", false}, {[]byte{0xff}, "<binary: 1 bytes>", true}, {"a\x00b", "a�b", false}, {strings.Repeat("界", 501), strings.Repeat("界", 499) + "…", true}} {
+	}{{nil, "NULL", false}, {[]byte{0xff}, "<binary: 1 bytes>", true}, {"a\x00b", "a�b", false}, {strings.Repeat("界", maxCellRunes+1), strings.Repeat("界", maxCellRunes-1) + "…", true}} {
 		v, s := display(tt.v)
 		if v != tt.want || s != tt.short {
 			t.Fatalf("unexpected %q %v", v, s)
@@ -187,5 +187,71 @@ func TestRealPostgres(t *testing.T) {
 	defer admin.close()
 	if _, e = admin.query(ctx, "WITH changed AS (DELETE FROM lab.items RETURNING id) SELECT * FROM changed"); e == nil {
 		t.Fatal("read-only transaction failed")
+	}
+}
+
+// Use a disposable MySQL 8+/MariaDB fixture described in TESTING.md.
+// Unlike the mock-driver unit test, this goes through the real wire protocol.
+func TestRealMySQL(t *testing.T) {
+	if os.Getenv("WINC_DB_TEST_MYSQL") != "1" {
+		t.Skip("set WINC_DB_TEST_MYSQL=1 with isolated test fixture")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c := config{Engine: "mysql", Host: "127.0.0.1", Port: 13306, Database: "winc_lab", User: "winc_reader", TLS: "local-plaintext"}
+	d, e := connect(ctx, c, "local-test-only")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer d.close()
+	ts, e := d.tables(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	table := tableRef{"winc_lab", "items"}
+	found := false
+	for _, v := range ts {
+		if v == table {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing fixture: %v", ts)
+	}
+	cols, e := d.columns(ctx, table)
+	if e != nil || len(cols) != 3 {
+		t.Fatalf("%v %v", cols, e)
+	}
+	keys, e := d.primaryKey(ctx, table)
+	if e != nil || len(keys) != 1 || keys[0] != "id" {
+		t.Fatalf("%v %v", keys, e)
+	}
+	r, e := d.browse(ctx, table, cols, keys, "", "", 0)
+	if e != nil || len(r.Rows) != 100 || !r.More {
+		t.Fatalf("first page %d %v %v", len(r.Rows), r.More, e)
+	}
+	r, e = d.browse(ctx, table, cols, keys, "", "", 200)
+	if e != nil || len(r.Rows) != 5 || r.More {
+		t.Fatalf("last page %+v %v", r, e)
+	}
+	r, e = d.browse(ctx, table, cols, keys, "name", "%_", 0)
+	if e != nil || len(r.Rows) != 1 || r.Rows[0][0] != "42" {
+		t.Fatalf("literal filter %+v %v", r, e)
+	}
+	if _, e = d.query(ctx, "SELECT 1; DELETE FROM items"); e == nil {
+		t.Fatal("multi-statement accepted")
+	}
+	r, e = d.query(ctx, "SELECT count(*) FROM items")
+	if e != nil || r.Rows[0][0] != "205" {
+		t.Fatalf("data changed %+v %v", r, e)
+	}
+	shortCtx, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer stop()
+	if _, e = d.query(shortCtx, "SELECT SLEEP(3)"); e == nil {
+		t.Fatal("query not canceled")
+	}
+	r, e = d.query(ctx, "SELECT 1")
+	if e != nil || r.Rows[0][0] != "1" {
+		t.Fatalf("recovery %v %v", r, e)
 	}
 }

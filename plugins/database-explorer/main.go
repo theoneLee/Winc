@@ -103,14 +103,17 @@ func settings(m map[string]any) config {
 }
 
 type outcome struct {
-	generation int
-	kind       string
-	connection *database
-	tables     []tableRef
-	columns    []column
-	keys       []string
-	result     result
-	err        error
+	generation        int
+	kind              string
+	connection        *database
+	tables            []tableRef
+	columns           []column
+	keys              []string
+	result            result
+	offset            int
+	history           []int
+	filter, filterCol string
+	err               error
 }
 type app struct {
 	send                                 func(message)
@@ -128,6 +131,10 @@ type app struct {
 	queryText, filter, filterCol, status string
 	offset                               int
 	last                                 result
+	dataResult, sqlResult                result
+	appliedFilter, appliedFilterCol      string
+	history                              []int
+	activeTab                            int
 	mode                                 string
 	busy                                 bool
 	generation                           int
@@ -161,6 +168,12 @@ func (a *app) disconnect() {
 	a.cols = nil
 	a.keys = nil
 	a.last = result{}
+	a.dataResult = result{}
+	a.sqlResult = result{}
+	a.history = nil
+	a.appliedFilter = ""
+	a.appliedFilterCol = ""
+	a.activeTab = 0
 	a.mode = ""
 	a.offset = 0
 	a.filter = ""
@@ -212,12 +225,21 @@ func (a *app) consume(o outcome) {
 		}
 		a.mode = "browse"
 		a.last = o.result
+		a.dataResult = o.result
+		a.appliedFilter = a.filter
+		a.appliedFilterCol = a.filterCol
 		a.status = a.resultStatus()
 	case "Browsing":
+		a.offset = o.offset
+		a.history = o.history
+		a.appliedFilter = o.filter
+		a.appliedFilterCol = o.filterCol
+		a.dataResult = o.result
 		a.last = o.result
 		a.mode = "browse"
 		a.status = a.resultStatus()
 	case "Querying":
+		a.sqlResult = o.result
 		a.last = o.result
 		a.mode = "query"
 		a.status = a.resultStatus()
@@ -290,6 +312,11 @@ func (a *app) selectTable(t tableRef, id string) {
 	a.filter = ""
 	a.filterCol = ""
 	a.last = result{}
+	a.dataResult = result{}
+	a.history = nil
+	a.appliedFilter = ""
+	a.appliedFilterCol = ""
+	a.activeTab = 0
 	a.mode = ""
 	a.start("Opening table", func(ctx context.Context) outcome {
 		c, e := d.columns(ctx, t)
@@ -304,15 +331,14 @@ func (a *app) selectTable(t tableRef, id string) {
 		return outcome{columns: c, keys: k, result: r, err: e}
 	})
 }
-func (a *app) browse(offset int) {
+func (a *app) browse(offset int, history []int) {
 	if a.conn == nil || a.current == nil || len(a.cols) == 0 {
 		return
 	}
 	d, t, cols, keys, fc, f := a.conn, *a.current, a.cols, a.keys, a.filterCol, a.filter
-	a.offset = offset
 	a.start("Browsing", func(ctx context.Context) outcome {
 		r, e := d.browse(ctx, t, cols, keys, fc, f, offset)
-		return outcome{result: r, err: e}
+		return outcome{result: r, offset: offset, history: history, filter: f, filterCol: fc, err: e}
 	})
 }
 func (a *app) runQuery() {
@@ -365,6 +391,11 @@ func (a *app) handle(m message) bool {
 		if !a.open || integer(p, "tab") != a.tab {
 			return true
 		}
+		if str(p, "id") == "work-tabs" && str(p, "property") == "selected" {
+			if i, ok := p["value"].(float64); ok && i >= 0 && i <= 2 && i == float64(int(i)) {
+				a.activeTab = int(i)
+			}
+		}
 		if str(p, "id") == "filter-column" && str(p, "property") == "value" {
 			if i, ok := p["value"].(float64); ok && i == float64(int(i)) && i >= 0 && int(i) < len(a.cols) {
 				a.filterCol = a.cols[int(i)].Name
@@ -403,15 +434,19 @@ func (a *app) handle(m message) bool {
 				a.selectTable(t, str(p, "item"))
 			}
 		case "filter", "apply-filter":
-			a.browse(0)
+			a.browse(0, nil)
 		case "clear-filter":
 			a.filter = ""
-			a.browse(0)
+			a.notify("winc/setInput", node{"page": "database", "tab": a.tab, "id": "filter", "value": ""})
+			a.browse(0, nil)
 		case "prev":
-			a.browse(max(0, a.offset-effectiveRows(len(a.cols))))
+			if a.canPage() && len(a.history) > 0 {
+				next := append([]int(nil), a.history[:len(a.history)-1]...)
+				a.browse(a.history[len(a.history)-1], next)
+			}
 		case "next":
-			if a.last.More {
-				a.browse(a.offset + len(a.last.Rows))
+			if a.canPage() && a.dataResult.More && len(a.dataResult.Rows) > 0 {
+				a.browse(a.offset+len(a.dataResult.Rows), append(append([]int(nil), a.history...), a.offset))
 			}
 		case "query", "sql":
 			if m.Method == "winc/submit" {
@@ -419,13 +454,16 @@ func (a *app) handle(m message) bool {
 			}
 			a.runQuery()
 		case "table-view":
-			a.browse(0)
+			a.browse(0, nil)
 		}
 	case "winc/exit":
 		a.disconnect()
 		return false
 	}
 	return true
+}
+func (a *app) canPage() bool {
+	return !a.busy && a.filter == a.appliedFilter && a.filterCol == a.appliedFilterCol
 }
 func textNode(s string) node { return node{"type": "text", "text": s} }
 func heading(s string) node  { return node{"type": "heading", "text": s} }
@@ -463,9 +501,13 @@ func (a *app) render() {
 		if a.selected != "" {
 			treeNode["selected"] = a.selected
 		}
-		n = append(n, heading("Tables and views"), treeNode, node{"type": "separator"})
+		n = append(n, heading("Tables and views"), node{"type": "box", "id": "table-tree-scroll", "maxHeight": 160, "children": []node{treeNode}}, node{"type": "separator"})
+		data := []node{textNode("Select a table or view above.")}
+		structure := []node{textNode("Select a table or view above.")}
 		if a.current != nil {
-			n = append(n, heading(a.current.Schema+"."+a.current.Name))
+			title := a.current.Schema + "." + a.current.Name
+			data = []node{heading(title)}
+			structure = []node{heading(title)}
 			if len(a.cols) > 0 {
 				cols := [][]string{}
 				options := []string{}
@@ -473,12 +515,7 @@ func (a *app) render() {
 					cols = append(cols, []string{c.Name, c.Type})
 					options = append(options, c.Name)
 				}
-				// Keep the schema visible but bound large metadata to the UI budget.
-				if len(cols) > maxColumns {
-					cols = cols[:maxColumns]
-					options = options[:maxColumns]
-				}
-				n = append(n, node{"type": "table", "caption": "Columns", "head": [][]string{{"Name", "Type"}}, "body": cols})
+				structure = append(structure, node{"type": "table", "caption": "Columns", "head": [][]string{{"Name", "Type"}}, "body": cols})
 				filterIndex := 0
 				for i, c := range options {
 					if c == a.filterCol {
@@ -486,16 +523,18 @@ func (a *app) render() {
 						break
 					}
 				}
-				n = append(n, node{"type": "select", "id": "filter-column", "label": "Filter column", "value": filterIndex, "options": options, "disabled": a.busy}, node{"type": "input", "id": "filter", "label": "Contains", "value": a.filter, "placeholder": "Literal substring", "disabled": a.busy}, row(button("apply-filter", "Filter", a.busy), button("clear-filter", "Clear", a.busy), button("table-view", "Browse table", a.busy)))
+				data = append(data, node{"type": "select", "id": "filter-column", "label": "Filter column", "value": filterIndex, "options": options, "disabled": a.busy}, node{"type": "input", "id": "filter", "label": "Contains", "value": a.filter, "placeholder": "Literal substring", "disabled": a.busy}, row(button("apply-filter", "Filter", a.busy), button("clear-filter", "Clear", a.busy), button("table-view", "Reload", a.busy)))
+				if len(a.dataResult.Columns) > 0 {
+					data = append(data, row(button("prev", "Previous", !a.canPage() || len(a.history) == 0), button("next", "Next", !a.canPage() || !a.dataResult.More || len(a.dataResult.Rows) == 0), textNode(fmt.Sprintf("Offset %d · %d rows", a.offset, len(a.dataResult.Rows)))), tableNode(a.dataResult))
+				}
 			}
 		}
-		n = append(n, heading("SQL console"), node{"type": "code", "id": "sql", "language": "sql", "editable": true, "text": a.queryText}, row(button("query", "Run read-only SQL", a.busy)))
-		if len(a.last.Columns) > 0 {
-			n = append(n, heading("Results"), tableNode(a.last))
-			if a.mode == "browse" {
-				n = append(n, textNode(fmt.Sprintf("Offset %d", a.offset)), row(button("prev", "Previous", a.busy || a.offset == 0), button("next", "Next", a.busy || !a.last.More || len(a.last.Rows) == 0)))
-			}
+		sql := []node{heading("SQL console"), node{"type": "code", "id": "sql", "language": "sql", "editable": true, "text": a.queryText}, row(button("query", "Run read-only SQL", a.busy))}
+		if len(a.sqlResult.Columns) > 0 {
+			sql = append(sql, heading("Results"), tableNode(a.sqlResult))
 		}
+		n = append(n, node{"type": "tabs", "id": "work-tabs", "titles": []string{"Data", "Structure", "SQL"}, "selected": a.activeTab, "children": []node{{"type": "box", "children": data}, {"type": "box", "children": structure}, {"type": "box", "children": sql}}})
+
 	}
 	a.notify("winc/render", node{"page": "database", "tab": a.tab, "nodes": n})
 }

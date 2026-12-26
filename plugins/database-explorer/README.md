@@ -20,8 +20,8 @@ The earlier official 0.3.1030 release does not support this plugin.
    dedicated **read-only database account**. The password is stored by Winc as
    a secret setting and retrieved only when you click Connect.
 4. Open Database Explorer from the tab bar or command palette. Connect, expand
-   the schema tree and click a table. Browse rows, inspect column types, apply
-   a literal contains filter to a selected column, or execute SQL in the console.
+   the schema tree and click a table. Browse rows in Data, inspect column types in Structure, apply
+   a literal contains filter to a selected column, or execute SQL in the separate SQL console.
 
 TLS certificate/hostname verification is the default. The explicitly selected
 plaintext mode is limited to loopback development. Use your OS trust store for
@@ -44,7 +44,7 @@ appropriate server hostname separately.
   primary-key columns; views/tables without a primary key have no guaranteed
   page order, and concurrent changes can shift offset pages.
 - Results are capped at 100 rows, 256 columns, 10,000 cells and a byte budget.
-  Very long and binary values are abbreviated; NULL is displayed explicitly.
+  Cell text is limited to 120 Unicode characters; binary values are abbreviated and NULL is displayed explicitly.
   The SQL console shows a bounded first result, not a full export.
 - The current native Table node is display-only. No data edits, DDL, execution
   history persistence, multi-profile manager, SSH integration or bulk export.
@@ -61,8 +61,14 @@ Tests cover framing, stale secret replies, validation, SQL quoting, read-only
 guard, UI row/cell bounds, and the MySQL dialect's query/parameter contract with
 a mock driver. The opt-in real PostgreSQL 17 fixture uses only loopback:
 `WINC_DB_TEST_PG=1 go test -v ./...` with the fixture described in
-[TESTING.md](TESTING.md). No real MySQL GUI or server test is claimed yet.
+[TESTING.md](TESTING.md). The real helper stdio protocol probe also passes against PostgreSQL; the native Winc renderer fixture exercises captured real query results. No interactive desktop GUI or real MySQL server test is claimed yet.
 
 The Code Plugin API is in development; the native tree requires capability
 revision 44 or higher. Report compatibility regressions with the Winc commit
 and platform.
+
+For an Apple Silicon development-folder bundle, run
+`python3 scripts/package_macos.py`. This cross-builds the helper and creates a
+ZIP with a local-binary manifest, executable permission and third-party
+notices. Extract and load the development folder; no PATH changes are needed.
+It is not a signed/notarized release and macOS execution has not been verified.

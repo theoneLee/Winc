@@ -23,7 +23,7 @@ const (
 	maxColumns     = 256
 	maxCells       = 10000
 	maxResultBytes = 400000
-	maxCellRunes   = 500
+	maxCellRunes   = 120
 )
 
 type config struct {
@@ -358,7 +358,13 @@ func display(v any) (string, bool) {
 	}
 	// Embedded control characters except ordinary whitespace are not rendered.
 	s = strings.Map(func(r rune) rune {
-		if r < 32 && r != '\n' && r != '\t' {
+		if r == '\n' {
+			return '↵'
+		}
+		if r == '\t' {
+			return '⇥'
+		}
+		if r < 32 {
 			return '�'
 		}
 		return r
