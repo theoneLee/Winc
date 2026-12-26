@@ -1,0 +1,28 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "theonelee.database",
+  "name": "Database Explorer",
+  "description": "Read-only MySQL and PostgreSQL browser",
+  "version": "0.1.0",
+  "winc": ">=0.4.0",
+  "license": "MIT",
+  "categories": ["databases"],
+  "permissions": [{"kind":"process","command":"winc-db"}],
+  "requires": [{"program":"winc-db","message":"Build and install winc-db on PATH (see README)."}],
+  "main": {"command": "winc-db"},
+  "contributes": {
+    "settings": [
+      {"key":"engine","title":"Database engine","type":"choice","options":["postgres","mysql"],"optionLabels":["PostgreSQL","MySQL"],"default":"postgres"},
+      {"key":"host","title":"Host","type":"string","default":"127.0.0.1"},
+      {"key":"port","title":"Port (0 = default)","type":"number","integer":true,"min":0,"max":65535,"default":0},
+      {"key":"database","title":"Database","type":"string","default":"postgres"},
+      {"key":"user","title":"Read-only user","type":"string","default":""},
+      {"key":"password","title":"Database password","type":"secret"},
+      {"key":"tls","title":"TLS mode","type":"choice","options":["verify-full","local-plaintext"],"optionLabels":["Verify server certificate","Local development only (no TLS)"],"default":"verify-full"}
+    ],
+    "pages": [{"id":"database","title":"Database Explorer","where":"tab","icon":"winc:layers"}],
+    "buttons": [{"command":"page:theonelee.database.database","where":"tabBar","title":"Database Explorer","icon":"winc:layers"}]
+  }
+}
