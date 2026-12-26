@@ -1,0 +1,77 @@
+"""Run fork-only contracts on fresh copies of the checked-out Winc sources."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+RUST = "1.100.1"
+VERUS = "0.2026.12.20.7c69201"
+
+
+def replace_once(text, needle, replacement):
+    count = text.count(needle)
+    if count != 1:
+        raise ValueError(f"Expected one occurrence of {needle!r}, got {count}. Review upstream changes.")
+    return text.replace(needle, replacement, 1)
+
+
+def annotate(text, signature, spec):
+    return replace_once(text, signature, f"#[verus_spec({spec})]\n    {signature}")
+
+
+def dependencies():
+    """Build the unmodified crate, consuming Cargo's artifact paths instead of globbing target."""
+    output = subprocess.check_output(
+        ["cargo", "build", "--locked", "-p", "winc-core", "--lib", "--message-format=json",
+         "--target-dir", ROOT / "target/verus-deps"],
+        cwd=ROOT, text=True,
+    )
+    args, crates = [], {}
+    for artifact in map(json.loads, output.splitlines()):
+        if artifact["reason"] != "compiler-artifact":
+            continue
+        for filename in artifact["filenames"]:
+            if filename.endswith(".rlib"):
+                args.extend(["-L", f"dependency={Path(filename).parent}"])
+                crates[artifact["target"]["name"]] = filename
+    return args, crates
+
+
+def verify(source, flags=()):
+    print(f"Verus: {source.name}", flush=True)
+    result = subprocess.run(
+        ["verus", "--no-cheating", "--crate-type=lib", "--edition=2024", *flags, source],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    if not re.search(r"\b[1-9]\d* verified, 0 errors\b", result.stdout):
+        raise RuntimeError("No successful proof results; check annotations and Verus version")
+
+
+def main():
+    os.environ["RUSTUP_TOOLCHAIN"] = RUST
+    version = subprocess.check_output(["verus", "--version"], text=True)
+    if VERUS not in version:
+        raise SystemExit(f"Expected Verus {VERUS}. Found {version}")
+    print("Winc", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+          "Verus", VERUS, flush=True)
+    import history
+    search, deps = dependencies()
+    with tempfile.TemporaryDirectory(prefix="winc-proofs-") as tmp:
+        src = Path(tmp) / "src"
+        shutil.copytree(ROOT / "crates/winc-core/src", src)
+        history.instrument(src)
+        flags = [*search, "--crate-name", "winc_core"]
+        for dep in ("ropey", "winc_emoji", "unicode_segmentation", "unicode_width"):
+            flags.extend(["--extern", f"{dep}={deps[dep]}"])
+        verify(src / "lib.rs", flags)
+
+
+if __name__ == "__main__":
+    main()
