@@ -4,6 +4,7 @@ verus! {
 struct Sent { synced: bool, version: i32, revision: u64 }
 struct Document { dirty: bool, revision: u64, readonly: bool, provisional: bool }
 struct Item { version: Option<i32> }
+struct Tracker { diagnostic_version: Option<i32> }
 struct Job { revision: u64 }
 enum AfterEdit { Rename(Option<u64>), Other }
 
@@ -30,6 +31,23 @@ impl Sent {
 // @REGRESSED@
 
 verus! {
+// After matching a URI, expose document existence and installation success as
+// inputs. Only per-document acceptance is modeled, not the project cache.
+fn deliver(sent: &mut Tracker, diagnostics: Item, present: bool, applied: bool) -> (ok: bool)
+    ensures
+        ok == (present && applied && (old(sent).diagnostic_version.is_none()
+            || diagnostics.version.is_none()
+            || old(sent).diagnostic_version.unwrap() <= diagnostics.version.unwrap())),
+        (!ok || diagnostics.version.is_none()) ==>
+            final(sent).diagnostic_version == old(sent).diagnostic_version,
+        ok && diagnostics.version.is_some() ==> final(sent).diagnostic_version == diagnostics.version,
+        old(sent).diagnostic_version.is_some() ==> (final(sent).diagnostic_version.is_some()
+            && final(sent).diagnostic_version.unwrap() >= old(sent).diagnostic_version.unwrap()),
+{
+    // @DELIVERY@
+    true
+}
+
 spec fn current(sent: Option<&Sent>, doc: &Document, v: Option<i32>) -> bool {
     match sent {
         None => !doc.dirty && v.is_none(),
@@ -54,6 +72,8 @@ fn prepare(sent: Option<&Sent>, doc: &Document, item: Item, after: AfterEdit) ->
             && (item.version.is_some() || after is Other) ==> ok,
         current(sent, doc, item.version)
             && after == AfterEdit::Rename(Some(doc.revision)) ==> ok,
+        current(sent, doc, item.version)
+            && after == AfterEdit::Rename(None) && !doc.dirty ==> ok,
 {
     // @PREPARE@
     true

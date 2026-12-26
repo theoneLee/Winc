@@ -25,6 +25,16 @@ def project(target):
                            "matches!(version, Some(v) if v != self.version)")
     unsent = section(session, "fn has_unsent_edits(", "\n    }")
     regressed = section(receive, "fn regressed(", "\n}")
+    diagnostics = section(receive, "if regressed(sent.diagnostic_version, diagnostics.version)",
+                          "sent.diagnostic_version = Some(version);\n    }")
+    diagnostics = replace_once(diagnostics, """let Some(doc) = editor.document_mut(id) else {
+        return (None, true);
+    };""", "if !present { return false; }")
+    diagnostics = replace_once(diagnostics,
+        "doc.set_lsp_diagnostics(sent.server, sent.revision, diagnostics.items.clone())", "applied")
+    if diagnostics.count("return (None, false);") != 2:
+        raise ValueError("Review diagnostic rejection paths")
+    diagnostics = diagnostics.replace("return (None, false);", "return false;")
     prepare = dedent(section(workspace, "                let stale = match sent {",
                              "if stale || edited {\n                    return None;\n                }"))
     # The value from the lookup is an arbitrary optional revision. The predicate
@@ -38,6 +48,6 @@ def project(target):
     commit = replace_once(commit, "doc.in_provisional()", "doc.provisional")
     code = (ROOT / "verification/verus/lsp.rs.in").read_text()
     for name, body in {"VERSION": version, "UNSENT": unsent, "REGRESSED": regressed,
-                       "PREPARE": prepare, "COMMIT": commit}.items():
+                       "DELIVERY": diagnostics, "PREPARE": prepare, "COMMIT": commit}.items():
         code = replace_once(code, f"// @{name}@", body)
     target.write_text(code)

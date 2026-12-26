@@ -1,0 +1,117 @@
+diff --git a/crates/winc-core/src/diff/staging.rs b/crates/winc-core/src/diff/staging.rs
+index 2b69133..d84078a 100644
+--- a/crates/winc-core/src/diff/staging.rs
++++ b/crates/winc-core/src/diff/staging.rs
+@@ -63,6 +63,18 @@ pub fn stage(
+     line: Option<StageLine>,
+ ) -> String {
+     let unstaged = line_hunks_with(index, work, indent_heuristic);
++    if line.is_none()
++        && let Some(next) = isolated_replacement(
++            head,
++            index,
++            work,
++            (&hunk.old, &hunk.new),
++            unstaged.iter().map(|h| (&h.old, &h.new)),
++            indent_heuristic,
++        )
++    {
++        return next;
++    }
+     // 上次提交一侧的行在暂存区中的位置，已不在暂存区中时无需处理。
+     let old_at = match line {
+         Some(StageLine::Old(at)) => {
+@@ -111,6 +123,18 @@ pub fn unstage(
+     line: Option<StageLine>,
+ ) -> String {
+     let staged = line_hunks_with(head, index, indent_heuristic);
++    if line.is_none()
++        && let Some(next) = isolated_replacement(
++            work,
++            index,
++            head,
++            (&hunk.new, &hunk.old),
++            staged.iter().map(|h| (&h.new, &h.old)),
++            indent_heuristic,
++        )
++    {
++        return next;
++    }
+     // 工作区一侧的行在暂存区中的位置，尚未进入暂存区时无需处理。
+     let new_at = match line {
+         Some(StageLine::New(at)) => {
+@@ -139,6 +163,50 @@ pub fn unstage(
+     })
+ }
+
++/// 两份文本的差异可能把选区和相邻的暂存区改动合成一段。仅当选中的旧行完整、连续地
++/// 保留在暂存区中时，直接替换这些行，避免一并改写旁边的行。部分暂存仍走原来的逻辑。
++fn isolated_replacement<'a>(
++    base: &str,
++    index: &str,
++    target: &str,
++    (from, to): (&Range<usize>, &Range<usize>),
++    mut changes: impl Iterator<Item = (&'a Range<usize>, &'a Range<usize>)>,
++    indent_heuristic: bool,
++) -> Option<String> {
++    if from.is_empty() || to.is_empty() {
++        return None;
++    }
++    let (merged, _) = changes.find(|(i, t)| {
++        t.start <= to.start && to.end <= t.end && (*t != to || i.len() != from.len())
++    })?;
++    let mapping = line_hunks_with(base, index, indent_heuristic);
++    // 不跨过中间的插入点；两端恰好相邻的改动则保留。
++    if mapping
++        .iter()
++        .any(|h| h.old.start < from.end && from.start < h.old.end)
++    {
++        return None;
++    }
++    let start = carried(&mapping, from.start, true)?;
++    let end = start + from.len();
++    if start < merged.start || end > merged.end {
++        return None;
++    }
++    let (current, wanted) = (lines(index), lines(target));
++    let replacement = wanted.get(to.clone())?;
++    if end < current.len() && !replacement.last()?.ends_with(['\n', '\r']) {
++        return None;
++    }
++    Some(
++        current[..start]
++            .iter()
++            .chain(replacement)
++            .chain(&current[end..])
++            .copied()
++            .collect(),
++    )
++}
++
+ /// 返回在 `old` 上采纳 `old` 到 `new` 的一段改动 `hunk` 之后的文本，其余改动都不采纳；`line`
+ /// 不为 `None` 时只采纳其中这一行。
+ ///
+@@ -318,6 +386,23 @@ mod tests {
+         assert_eq!(unstage(HEAD, &index, WORK, true, &hunks[1], None), HEAD);
+     }
+
++    #[test]
++    fn toggling_a_replacement_preserves_adjacent_index_changes() {
++        let head = "a\nb\nc\n";
++        for (work, before, after) in [
++            ("a\nB\nc\n", "A\nb\nc\n", "A\nB\nc\n"),
++            ("a\nB\nc\n", "a\nb\nC\n", "a\nB\nC\n"),
++            ("a\nB\nc\n", "a\nX\nb\nc\n", "a\nX\nB\nc\n"),
++            ("a\nB\nB2\nc\n", "A\nb\nC\n", "A\nB\nB2\nC\n"),
++        ] {
++            let hunk = &line_hunks(head, work)[0];
++            for indent in [true, false] {
++                assert_eq!(stage(head, before, work, indent, hunk, None), after);
++                assert_eq!(unstage(head, after, work, indent, hunk, None), before);
++            }
++        }
++    }
++
+     #[test]
+     fn single_lines_are_staged_and_unstaged() {
+         let hunks = hunks();

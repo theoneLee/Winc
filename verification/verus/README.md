@@ -2,8 +2,14 @@
 
 Run `python3 verification/verus/runner.py` from a checkout with Python 3.10+,
 Rust 1.100.1 installed by rustup, and the [Verus 0.2026.12.20.7c69201
-release](https://github.com/verus-lang/verus/releases/tag/release%2F0.2026.12.20.7c69201)
+release](https://github.com/verus-lang/verus/releases/tag/release/0.2026.12.20.7c69201)
 on PATH. The bundled Z3 and vstd are sufficient. The first run needs the Cargo dependencies.
+
+```sh
+rustup toolchain install 1.100.1 --profile minimal
+# Put the unpacked Verus release on PATH, then run from the Winc root.
+python3 verification/verus/runner.py
+```
 
 ## Keeping upstream easy to sync
 
@@ -51,7 +57,10 @@ a preview). The lookup of the revision at rename time is an arbitrary Option.
 The projection expands is_some_and and map_or into matches, exposes document
 properties as inputs, and maps the early None to false. These are local decisions
 for one open document. Session dispatch, snapshot construction, cross-window
-checks and edit application are out of scope.
+checks and edit application are out of scope. For a matching URI the diagnostic
+transition also verifies that rejection and unversioned delivery preserve the
+last version, and the stored version never decreases. Document lookup and
+installation results are arbitrary inputs.
 
 As a negative control the runner removes the dirty-document guard when no server
 record exists. The run only succeeds if Verus rejects this mutation at the
@@ -68,6 +77,7 @@ and treats unrelated errors or changed results as failures of the experiment.
 
 `python3 verification/verus/regressions.py --fixed` applies the patches under
 `candidates/` to the copy and requires all three history checks to pass.
+Add `--app` as well to require all four index checks to pass after patching.
 The 64 MiB test uses reserved string capacity because Winc charges capacity
 against the undo budget. No large file, LSP process or GUI is needed.
 
@@ -82,3 +92,20 @@ entries and a byte total above the limit, eviction starts even during a preview.
 For the candidate it proves that no eviction starts during a preview and that
 the non-preview condition is unchanged. Actual edit reversal and Git writes are
 tested in Rust. The witness proofs cover the decisions leading to them.
+
+## Preparing a fix for upstream
+
+The three [candidate patches](candidates/) each include a Rust regression test.
+Apply one to a clean branch from the matching upstream dev commit with
+`git apply /path/to/the-fix.patch`. Run `cargo test --locked -p winc-core --lib`.
+Do not include this directory in the upstream change. After a sync, rerun the
+proofs and the unpatched reproductions before refreshing any candidate.
+
+```sh
+git fetch upstream dev
+git switch verify/verus-core
+git merge upstream/dev
+python3 verification/verus/runner.py
+python3 verification/verus/regressions.py --app
+python3 verification/verus/regressions.py --app --fixed
+```

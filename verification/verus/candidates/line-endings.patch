@@ -1,0 +1,39 @@
+diff --git a/crates/winc-core/src/diff/staging.rs b/crates/winc-core/src/diff/staging.rs
+index 2b69133..cce4ab6 100644
+--- a/crates/winc-core/src/diff/staging.rs
++++ b/crates/winc-core/src/diff/staging.rs
+@@ -134,7 +134,7 @@ pub fn unstage(
+         },
+         _ => Pick::Apply,
+     };
+-    pick_changes(head, index, indent_heuristic, |_, old| {
++    rebuild(head, index, true, indent_heuristic, |_, old, _| {
+         (staged.iter().find(|h| h.old == old)).map_or(Pick::Apply, pick)
+     })
+ }
+@@ -188,7 +188,7 @@ pub fn drop_hunk(
+     line: Option<StageLine>,
+ ) -> String {
+     let one = |at: usize| BTreeSet::from([at]);
+-    pick_changes(old, new, indent_heuristic, |_, range| {
++    rebuild(old, new, true, indent_heuristic, |_, range, _| {
+         if range != hunk.old {
+             return Pick::Apply;
+         }
+@@ -369,6 +369,16 @@ mod tests {
+         );
+     }
+
++    #[test]
++    fn unstaging_preserves_line_endings_outside_the_selection() {
++        let head = "a\nb\nc\nd\n";
++        let index = "a\r\nB\r\nc\r\nD\r\n";
++        let first = &line_hunks(head, index)[0];
++        let expected = "a\r\nb\nc\r\nD\r\n";
++        assert_eq!(unstage(head, index, index, true, first, None), expected);
++        assert_eq!(drop_hunk(head, index, true, first, None), expected);
++    }
++
+     #[test]
+     fn pure_additions_and_deletions() {
+         let work = "a\nc\nd\ne\nz\n";
