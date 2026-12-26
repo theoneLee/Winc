@@ -12,6 +12,16 @@ verus! {
         pub closed spec fn current(&self) -> u64 {
             if self.undo@.len() == 0 { self.base_version } else { self.undo@.last().version }
         }
+        pub closed spec fn preview(&self) -> bool { self.provisional.is_some() }
+        pub closed spec fn editing(&self) -> bool {
+            self.preview() && self.provisional.unwrap().editing
+        }
+        pub closed spec fn snapshot(&self) -> u64 {
+            if self.preview() { self.provisional.unwrap().current } else { self.current() }
+        }
+        pub closed spec fn parked_redo(&self) -> Seq<Transaction> {
+            if self.preview() { self.provisional.unwrap().redo@ } else { Seq::empty() }
+        }
         pub closed spec fn grouping(&self) -> (u32, bool) { (self.groups, self.grouped) }
     }
 }
@@ -41,7 +51,28 @@ HISTORY = {
         final(self).current() == old(self).current(),
         final(self).stacks() == old(self).stacks(),
         version != old(self).current() ==> final(self).saved() != Some(final(self).current()),""",
+    "in_provisional": "r => ensures r == self.preview()",
+    "set_provisional_editing": """ensures
+        final(self).preview() == old(self).preview(),
+        final(self).editing() == (old(self).preview() && editing),
+        final(self).stacks() == old(self).stacks(),
+        final(self).parked_redo() == old(self).parked_redo(),
+        final(self).snapshot() == old(self).snapshot(),""",
+    "provisional_foreign": "r => ensures r == (self.preview() && !self.editing())",
+    "was_dirty": "r => ensures r == (self.saved() != Some(self.snapshot()))",
+    "begin_provisional": """ensures
+        final(self).preview(),
+        final(self).snapshot() == old(self).snapshot(),
+        final(self).stacks().0 == old(self).stacks().0,
+        final(self).saved() == old(self).saved(),
+        final(self).current() == old(self).current(),
+        final(self).editing() == old(self).editing(),
+        old(self).preview() ==> *final(self) == *old(self),
+        !old(self).preview() ==> final(self).locked_unit(),
+        !old(self).preview() ==> final(self).stacks().1.len() == 0,
+        !old(self).preview() ==> final(self).parked_redo() == old(self).stacks().1,""",
     "clear": """ensures
+        !final(self).preview(),
         final(self).saved() == Some(0),
         final(self).current() == 0,
         final(self).stacks().0.len() == 0,
@@ -111,6 +142,17 @@ verus! {
     # vstd lacks Option::map_or for this closure. Refuse any change to that exact expression.
     text = replace_once(text, "self.undo.last().map_or(self.base_version, |t| t.version)",
                         "match self.undo.last() { Some(t) => t.version, None => self.base_version }")
+    text = replace_once(text, "self.provisional.as_ref().is_some_and(|p| !p.editing)",
+                        "match &self.provisional { Some(p) => !p.editing, None => false }")
+    text = replace_once(text, """self.provisional.as_ref().map_or_else(
+            || self.is_dirty(),
+            |p| Some(p.current) != self.saved_version,
+        )""", """match &self.provisional {
+            Some(p) => Some(p.current) != self.saved_version,
+            None => self.is_dirty(),
+        }""")
+    text = replace_once(text, "std::mem::take(&mut self.redo)",
+                        "{ let mut old_redo = Vec::new(); std::mem::swap(&mut self.redo, &mut old_redo); old_redo }")
     for name, spec in HISTORY.items():
         text = annotate(text, f"pub fn {name}(", spec)
     path.write_text(text)

@@ -19,11 +19,14 @@ not depend on Verus.
 - Selection constructors, endpoints, motion, ranges and clamping.
 - History version lookup, dirty state, save completion, clearing history and group
   state transitions. An old completed save must leave a newer revision dirty.
+- Starting a provisional edit preserves the document version, puts redo history
+  aside, seals the previous unit and leaves a nested start unchanged. Editing
+  flags and the pre-preview dirty check use the saved snapshot.
 
 The command runs Verus with `--no-cheating`. The external type declaration for
 Instant treats timestamps as opaque. No clock operations or Winc functions are
-assumed. History::version uses a checked rewrite from Option::map_or to match in
-the temporary copy. Read the named contracts for coverage. Derived methods can
+assumed. In the temporary copy, History option combinators are expanded as
+matches and taking the redo vector is expanded as a swap with an empty vector. Read the named contracts for coverage. Derived methods can
 increase Verus's count. Untagged code, scheduling, file durability, and the
 correctness of external libraries are outside these guarantees.
 
@@ -67,3 +70,15 @@ and treats unrelated errors or changed results as failures of the experiment.
 `candidates/` to the copy and requires all three history checks to pass.
 The 64 MiB test uses reserved string capacity because Winc charges capacity
 against the undo budget. No large file, LSP process or GUI is needed.
+
+## Why the regressions occur
+
+Run `python3 verification/verus/runner.py --findings` for extra proofs tied to
+the baseline. A successful witness proves a specific behavior, which may be
+undesirable. The script specializes the whole-hunk match arms to the two ranges
+seen in the Git tests. Both arms choose a whole two-line change for the one-line
+selection. It also checks the first loop test of History::trim. With two or more
+entries and a byte total above the limit, eviction starts even during a preview.
+For the candidate it proves that no eviction starts during a preview and that
+the non-preview condition is unchanged. Actual edit reversal and Git writes are
+tested in Rust. The witness proofs cover the decisions leading to them.

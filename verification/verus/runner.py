@@ -1,4 +1,5 @@
 """Run fork-only contracts on fresh copies of the checked-out Winc sources."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -68,6 +69,9 @@ def expect_rejection(path, diagnostic):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--findings", action="store_true", help="also prove version-specific regression witnesses")
+    args = parser.parse_args()
     os.environ["RUSTUP_TOOLCHAIN"] = RUST
     version = subprocess.check_output(["verus", "--version"], text=True)
     if VERUS not in version:
@@ -94,6 +98,9 @@ def main():
         mutant.write_text(replace_once(gates.read_text(), "item.version.is_some() || doc.is_dirty()",
                                        "item.version.is_some()"))
         expect_rejection(mutant, "ok ==> current(sent, doc, item.version)")
+        if args.findings:
+            import witnesses
+            witnesses.check(Path(tmp))
 
 
 if __name__ == "__main__":
