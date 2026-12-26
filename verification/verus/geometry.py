@@ -15,6 +15,10 @@ def instrument(src):
 
     path = src / "editing/selection.rs"
     selection = path.read_text()
+    for anchor in ["(s, i == primary)", "order.sort_by_key(|(s, _)| (s.from(), s.to()));",
+                   "for (next, is_primary) in order {", "merged.iter().position(|&(_, p)| p).unwrap_or(0)"]:
+        if selection.count(anchor) != 1:
+            raise ValueError("Review selection ordering and primary tags")
     pair = between(selection, "            continue;\n        };", "\n    }\n\n    let primary")
     pair = pair.replace("*last", "last")
     pair = replace_once(pair, "last_primary |= is_primary;", "last_primary = last_primary || is_primary;\n            Some((last, last_primary))")
@@ -49,7 +53,7 @@ def instrument(src):
                       ("CAP", cap), ("LIMIT", bound), ("SUFFIX", suffix),
                       ("BOUNDS", bounds), ("TARGET", target)]:
         spec = replace_once(spec, "@" + key + "@", body)
-    path.write_text(selection + spec)
+    path.write_text(selection + spec + (HERE / "fold.rs").read_text())
 
 
 def witnesses(src, out):

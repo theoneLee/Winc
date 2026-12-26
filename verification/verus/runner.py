@@ -83,6 +83,10 @@ def main():
     import transitions
     import staging
     import lsp
+    import protocol
+    import positions
+    import deltas
+    import revisions
     search, deps = dependencies()
     with tempfile.TemporaryDirectory(prefix="winc-proofs-") as tmp:
         src = Path(tmp) / "src"
@@ -104,6 +108,18 @@ def main():
         mutant.write_text(replace_once(gates.read_text(), "item.version.is_some() || doc.is_dirty()",
                                        "item.version.is_some()"))
         expect_rejection(mutant, "ok ==> current(sent, doc, item.version)")
+        for module in (protocol, positions, deltas, revisions):
+            generated = Path(tmp) / (module.__name__ + ".rs")
+            module.project(generated)
+            verify(generated)
+        link = (Path(tmp) / "protocol.rs").read_text()
+        mutant = Path(tmp) / "late_plugin_fallback.rs"
+        mutant.write_text(replace_once(link, "self.pending.len() >= PLUGIN_CHANGES",
+                                       "self.pending.len() > PLUGIN_CHANGES"))
+        expect_rejection(mutant, "final(self).valid()")
+        mutant = Path(tmp) / "stale_diagnostics.rs"
+        mutant.write_text(replace_once(link, "if revision != current {", "if revision > current {"))
+        expect_rejection(mutant, "ok == (revision == current && attached && rope && registered)")
         if args.findings:
             import witnesses
             editor = Path(tmp) / "editor_witnesses.rs"

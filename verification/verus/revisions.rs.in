@@ -1,0 +1,95 @@
+use vstd::prelude::*;
+verus! {
+spec fn ordered(s: Seq<u64>) -> bool {
+    forall|i: int| 0 < i < s.len() ==> s[i - 1] < #[trigger] s[i]
+}
+
+proof fn gap(s: Seq<u64>, a: int, b: int)
+    requires ordered(s), 0 <= a <= b < s.len(),
+    ensures s[b] >= s[a] + (b - a),
+    decreases b - a,
+{
+    if b > a { gap(s, a, b - 1); }
+}
+
+// A successful count check must exclude a gap anywhere in the retained suffix.
+proof fn no_gaps(s: Seq<u64>, offset: int, rev: u64, current: u64)
+    requires
+        ordered(s), 0 <= offset <= s.len(),
+        offset < s.len() ==> s[offset] > rev,
+        s.len() > 0 ==> s.last() <= current,
+        current - rev == s.len() - offset,
+    ensures
+        forall|i:int| offset <= i < s.len() ==> #[trigger] s[i] == rev + (i - offset) + 1,
+{
+    assert forall|i:int| offset <= i < s.len() implies #[trigger] s[i] == rev + (i - offset) + 1 by {
+        gap(s, offset, i);
+        gap(s, i, s.len() - 1);
+    }
+}
+
+fn since(s: &[u64], revision: u64, current: u64) -> (r: Option<usize>)
+    requires ordered(s@), s@.len() > 0 ==> s@.last() <= current,
+    ensures
+        r.is_some() ==> r.unwrap() <= s@.len() && current - revision == s@.len() - r.unwrap(),
+        r.is_some() ==> (forall|i:int| r.unwrap() <= i < s@.len() ==>
+            #[trigger] s@[i] == revision + (i - r.unwrap()) + 1),
+        revision == current ==> r == Some(s.len()),
+        revision > current ==> r.is_none(),
+{
+    let mut count = 0usize;
+    while count < s.len() && s[s.len() - count - 1] > revision
+        invariant
+            s@.len() > 0 ==> s@[s@.len() - 1] <= current,
+            count <= s@.len(), count > 0 ==> s@[s@.len() - count] > revision,
+            revision == current ==> count == 0,
+        decreases s.len() - count,
+    {
+        count += 1;
+    }
+    if @GATE@ {
+        let skip = s.len() - count;
+        proof { no_gaps(s@, skip as int, revision, current); }
+        Some(skip)
+    } else { None }
+}
+
+struct Span { start: usize, old: usize, new: usize }
+
+// Replacement of checked_add_signed in the domain where it must succeed.
+// Each call site has to establish the bound, including the intermediate sum.
+fn translate(pos: usize, d: isize) -> (r: usize)
+    requires 0 <= pos + d <= usize::MAX, d > isize::MIN,
+    ensures r == pos + d,
+{
+    if d < 0 { pos - ((-d) as usize) } else { pos + d as usize }
+}
+
+fn back(a: &Span, grown: isize, at: usize, inside: usize) -> (r: Option<usize>)
+    requires
+        a.start <= a.new <= isize::MAX, a.start <= a.old <= isize::MAX,
+        at <= isize::MAX, grown == a.new - a.old,
+    ensures
+        r.is_some(),
+        r.unwrap() == (if at <= a.start { at as int } else if at >= a.new { at - grown } else { inside as int }),
+{ @BACK@
+}
+
+// Input spans are valid for two consecutive documents. The result is the
+// minimal covering interval of the two edits, including untouched gaps.
+fn compose(a: &Span, b: &Span, n: usize) -> (r: Span)
+    requires
+        a.start <= a.old <= n <= isize::MAX, a.start <= a.new,
+        n - a.old + a.new <= isize::MAX,
+        b.start <= b.old <= n - a.old + a.new, b.start <= b.new,
+        n - a.old + a.new - b.old + b.new <= isize::MAX,
+    ensures
+        r.start == (if a.start < b.start { a.start } else { b.start }),
+        r.start <= r.old <= n,
+        r.start <= r.new <= n - a.old + a.new - b.old + b.new,
+        r.old >= a.old, r.new >= b.new,
+        r.new - r.old == a.new - a.old + b.new - b.old,
+        r.old == a.old || r.new == b.new,
+{ @BODY@
+}
+}

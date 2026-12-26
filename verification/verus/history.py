@@ -51,6 +51,13 @@ HISTORY = {
         final(self).current() == old(self).current(),
         final(self).stacks() == old(self).stacks(),
         version != old(self).current() ==> final(self).saved() != Some(final(self).current()),""",
+    "keep_provisional": """ensures
+        !final(self).preview(),
+        final(self).current() == old(self).current(),
+        final(self).saved() == old(self).saved(),
+        final(self).stacks().0 == old(self).stacks().0,
+        old(self).preview() ==> final(self).stacks().1.len() == 0,
+        !old(self).preview() ==> final(self).stacks() == old(self).stacks(),""",
     "in_provisional": "r => ensures r == self.preview()",
     "set_provisional_editing": """ensures
         final(self).preview() == old(self).preview(),

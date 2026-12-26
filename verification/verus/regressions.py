@@ -66,8 +66,9 @@ def main():
         check(tree, "winc-core", "verus_preview", 3 if args.fixed else 1, [] if args.fixed else PREVIEW)
         if args.editor:
             modules = {
-                "document/tests.rs": ["drafts", "lines", "backup", "paste"],
-                "document/lsp/tests.rs": ["shadow"],
+                "document/tests.rs": ["drafts", "lines", "backup", "paste", "merge"],
+                "document/lsp/tests.rs": ["shadow", "links", "positions"],
+                "document/edits/tests.rs": ["revisions"],
             }
             for module, tests in modules.items():
                 with (tree / "crates/winc-editor/src" / module).open("a") as out:
@@ -78,7 +79,7 @@ def main():
                 "group mismatch: moved selection reaches D",
                 "selection mismatch: changed terminator width", "paste mismatch: lone CR in multi-cursor input",
             ]
-            check(tree, "winc-editor", "verus_", 8 if args.fixed else 3, [] if args.fixed else failures)
+            check(tree, "winc-editor", "verus_", 13 if args.fixed else 8, [] if args.fixed else failures)
         if args.matrix:
             matrix = tree / "crates/winc-core/tests/verus_matrix.rs"
             matrix.parent.mkdir(exist_ok=True)
@@ -87,6 +88,9 @@ def main():
                   [] if args.fixed else ["isolation mismatch"], target="--test")
         if args.app:
             os.environ.update(WINC_PROBE_DIR=tmp, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            with (tree / "crates/winc-app/src/app/lsp/semantic.rs").open("a") as out:
+                out.write("\n" + (HERE / "tests/semantic.rs").read_text())
+            check(tree, "winc-app", "verus_semantic", 1, [])
             check(tree, "winc-app", "verus_index", 4 if args.fixed else 0, [] if args.fixed else INDEX)
 
 

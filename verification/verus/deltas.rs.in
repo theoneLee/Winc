@@ -1,0 +1,65 @@
+use vstd::prelude::*;
+verus! {
+struct Edit { start: usize, delete: usize, data: Vec<u32> }
+
+spec fn boundary(edits: Seq<Edit>, i: int) -> int {
+    if i == 0 { 0 } else { edits[i - 1].start + edits[i - 1].delete }
+}
+spec fn good(edits: Seq<Edit>, i: int, n: usize) -> bool {
+    boundary(edits, i) <= edits[i].start && edits[i].start + edits[i].delete <= n
+}
+spec fn delta(edits: Seq<Edit>, i: int) -> int
+    decreases i,
+{
+    if i <= 0 { 0 } else {
+        delta(edits, i - 1) + edits[i - 1].data@.len() - edits[i - 1].delete
+    }
+}
+
+// Validate the whole list, then count every element appended by the second
+// loop. Allocator behavior and the payload of the elements are outside scope.
+fn plan(n: usize, edits: &[Edit]) -> (r: Option<usize>)
+    ensures
+        r.is_some() ==> (forall|j: int| 0 <= j < edits@.len() ==> #[trigger] good(edits@, j, n)),
+        r.is_some() ==> r.unwrap() == n + delta(edits@, edits@.len() as int),
+{
+    @INIT@
+    let mut i = 0usize;
+    while i < edits.len()
+        invariant
+            i <= edits@.len(),
+            deleted <= check <= n,
+            check == boundary(edits@, i as int),
+            inserted - deleted == delta(edits@, i as int),
+            forall|j: int| 0 <= j < i ==> #[trigger] good(edits@, j, n),
+        decreases edits.len() - i,
+    {
+        let edit = &edits[i];
+        @CHECK@
+        assert(good(edits@, i as int, n));
+        assert(delta(edits@, i + 1) == inserted - deleted);
+        i += 1;
+    }
+    let len = @LEN@
+    let mut from = 0usize;
+    let mut k = 0usize;
+    let ghost mut written: int = 0;
+    while k < edits.len()
+        invariant
+            k <= edits@.len(),
+            from == boundary(edits@, k as int),
+            from <= n,
+            written == from + delta(edits@, k as int),
+            forall|j: int| 0 <= j < edits@.len() ==> #[trigger] good(edits@, j, n),
+        decreases edits.len() - k,
+    {
+        let edit = &edits[k];
+        assert(good(edits@, k as int, n));
+        @FILL@
+        assert(written == from + delta(edits@, k + 1));
+        k += 1;
+    }
+    assert(written + (n - from) == len);
+    Some(len)
+}
+}

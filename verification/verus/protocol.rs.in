@@ -1,0 +1,88 @@
+use vstd::prelude::*;
+verus! {
+const PLUGIN: u64 = @PLUGIN@;
+const PLUGIN_CHANGE_BYTES: usize = @PLUGIN_CHANGE_BYTES@;
+const PLUGIN_CHANGES: usize = @PLUGIN_CHANGES@;
+
+enum SyncKind { None, Full, Incremental }
+enum Batch { Full, Incremental(Vec<u64>) }
+struct Link {
+    server: u64, sync: SyncKind, full: bool,
+    pending: Vec<u64>, pending_bytes: usize,
+}
+
+impl Link {
+    spec fn plugin(&self) -> bool { (self.server & PLUGIN) != 0 }
+    spec fn limited(&self, bytes: usize) -> bool {
+        self.plugin() && (self.pending_bytes + bytes > PLUGIN_CHANGE_BYTES
+            || self.pending@.len() >= PLUGIN_CHANGES)
+    }
+    spec fn valid(&self) -> bool {
+        &&& self.sync == SyncKind::None ==> !self.full
+        &&& (self.full || self.sync != SyncKind::Incremental) ==> self.pending@.len() == 0
+        &&& self.plugin() && !self.full ==> self.pending@.len() <= PLUGIN_CHANGES
+        &&& self.plugin() && !self.full ==> self.pending_bytes <= PLUGIN_CHANGE_BYTES
+    }
+
+    fn edit(&mut self, range: Option<u64>, bytes: usize)
+        requires old(self).valid(),
+        ensures
+            final(self).valid(),
+            final(self).server == old(self).server,
+            final(self).sync == old(self).sync,
+            final(self).full == (old(self).full || old(self).sync == SyncKind::Full
+                || (old(self).sync == SyncKind::Incremental &&
+                    (range.is_none() || old(self).limited(bytes)))),
+            !final(self).full && old(self).sync == SyncKind::Incremental ==>
+                range.is_some() && final(self).pending@ == old(self).pending@.push(range.unwrap()),
+            !final(self).full && old(self).sync == SyncKind::Incremental && old(self).plugin() ==>
+                final(self).pending_bytes == old(self).pending_bytes + bytes,
+            old(self).full || old(self).sync == SyncKind::None ==> *final(self) == *old(self),
+    {
+        assert(PLUGIN_CHANGE_BYTES == 65536) by (compute);
+        assert(PLUGIN_CHANGE_BYTES < usize::MAX);
+        @EDIT@
+    }
+}
+
+// A registered link and a rope exist. Payload contents of a full snapshot
+// are checked by replay, not by this queue contract.
+fn drain(link: &mut Link) -> (r: Option<Batch>)
+    requires old(link).valid(),
+    ensures
+        final(link).valid(),
+        !final(link).full, final(link).pending@.len() == 0, final(link).pending_bytes == 0,
+        final(link).server == old(link).server, final(link).sync == old(link).sync,
+        match r {
+            None => !old(link).full && old(link).pending@.len() == 0,
+            Some(Batch::Full) => old(link).full,
+            Some(Batch::Incremental(v)) => !old(link).full && v@.len() > 0 && v@ == old(link).pending@,
+        },
+{ @DRAIN@
+}
+
+fn flush_twice(link: &mut Link)
+    requires old(link).valid(),
+    ensures final(link).valid(), final(link).pending@.len() == 0,
+{
+    let first = drain(link);
+    let second = drain(link);
+    assert(second.is_none());
+}
+
+struct Sent { version: i32, revision: u64 }
+fn send(sent: &mut Sent, batch: bool, revision: u64)
+    ensures
+        final(sent).revision == revision,
+        final(sent).version >= old(sent).version,
+        (final(sent).version == old(sent).version) == (!batch || old(sent).version == i32::MAX),
+        batch && old(sent).version < i32::MAX ==> final(sent).version == old(sent).version + 1,
+{ @SEND@
+}
+
+fn admits(current: u64, revision: u64, attached: bool, rope: bool, registered: bool) -> (ok: bool)
+    ensures ok == (revision == current && attached && rope && registered),
+{ @ADMIT@
+    true
+}
+}

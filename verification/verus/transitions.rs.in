@@ -1,6 +1,35 @@
 
 verus! {
+spec fn cost(u: Seq<Transaction>) -> nat
+    decreases u.len(),
+{
+    if u.len() == 0 { 0 } else { cost(u.drop_last()) + u.last().bytes as nat }
+}
+
 impl History {
+    // The split point marks the surviving pre-preview prefix. This cannot
+    // recover records evicted before cancellation, see the trim witness.
+    fn cancel_preview(&mut self, Ghost(boundary): Ghost<nat>)
+        requires
+            old(self).preview(),
+            boundary <= old(self).undo@.len(),
+            old(self).undo_bytes == cost(old(self).undo@),
+            forall |i:int| 0 <= i < old(self).undo@.len() ==>
+                (#[trigger] old(self).undo@[i].version > old(self).floor()) == (i >= boundary),
+        ensures
+            !final(self).preview(),
+            final(self).undo@ == old(self).undo@.subrange(0, boundary as int),
+            final(self).undo_bytes == cost(final(self).undo@),
+            final(self).redo@ == old(self).parked_redo(),
+            final(self).sealed == old(self).provisional.unwrap().sealed,
+            final(self).grouped == old(self).provisional.unwrap().grouped,
+            final(self).groups == old(self).groups,
+            final(self).saved() == old(self).saved(),
+            final(self).base_version == old(self).base_version,
+            final(self).next_version == old(self).next_version,
+    { @CANCEL@
+    }
+
     spec fn floor(&self) -> u64 {
         if self.preview() { self.provisional.unwrap().version } else { 0 }
     }

@@ -1,0 +1,47 @@
+use vstd::prelude::*;
+verus! {
+fn valid_offset(offset: usize, n: usize, lf_here: bool, cr_before: bool) -> (ok: bool)
+    ensures ok == (offset <= n && !(offset > 0 && lf_here && cr_before)),
+{
+    @POSITION@
+    true
+}
+
+fn line_end(start: usize, len: usize, ends_lf: bool, ends_cr_after_lf_removed: bool)
+    -> (r: usize)
+    requires start + len <= usize::MAX,
+    ensures
+        start <= r <= start + len, start + len - r <= 2,
+        len >= 2 && ends_lf && ends_cr_after_lf_removed ==> r + 2 == start + len,
+        start + len - r == 2 ==> ends_lf && ends_cr_after_lf_removed,
+        !ends_lf && !ends_cr_after_lf_removed ==> r == start + len,
+{
+    @CLIP@
+    end
+}
+
+spec fn bounded(base: usize, stop: usize, col: usize) -> int {
+    if col <= stop - base { base + col } else { stop as int }
+}
+
+// Rope supplies the line's start and end in each unit system. The UTF-16
+// roundtrip input is the code-unit index of the candidate scalar returned by
+// Rope. A mismatch (in particular, a split surrogate) must reject the column.
+fn utf16(base: usize, stop: usize, col: usize, roundtrip: usize) -> (r: Option<usize>)
+    requires base <= stop,
+    ensures
+        r.is_some() == (roundtrip == bounded(base, stop, col)),
+        r.is_some() ==> base <= r.unwrap() <= stop && r.unwrap() == roundtrip,
+{ @UTF16@
+}
+
+fn utf8(base: usize, stop: usize, col: usize) -> (r: usize)
+    requires base <= stop,
+    ensures base <= r <= stop, r == bounded(base, stop, col),
+{ @UTF8@ }
+
+fn utf32(start: usize, end: usize, col: usize) -> (r: usize)
+    requires start <= end,
+    ensures start <= r <= end, r == bounded(start, end, col),
+{ @UTF32@ }
+}
